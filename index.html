@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#005bbb">
+<title>Wake Polish</title>
+<style>
+  html,body{height:100%;margin:0;background:#005bbb;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:system-ui;text-align:center}
+  #warn{background:#d00;color:#fff;padding:.8rem 1rem;border-radius:6px;margin-bottom:1rem;display:none}
+  code{background:#0003;padding:2px 4px;border-radius:3px}
+  #btn{width:180px;height:180px;border-radius:50%;border:6px solid #fff;background:transparent;font-size:1.3rem;color:#fff;cursor:pointer;transition:.2s}
+  #btn:active{background:#fff;color:#005bbb;transform:scale(.95)}
+  #status{margin-top:1rem;font-size:1rem}
+  #textBox{background:#fff;color:#005bbb;width:90%;max-width:400px;padding:1rem;margin-top:1.5rem;border-radius:8px;display:none;word-break:break-word}
+</style>
+
+<!-- =====  SERVE NOTICE  ===== -->
+<div id="warn">
+  ⚠️ File must be served over http(s), not file://<br>
+  Quick server: <code>npx serve .</code> then open <code>http://localhost:3000/wake-polish.html</code>
+</div>
+
+<button id="btn" disabled>Start</button>
+<div id="status">Loading model…</div>
+<div id="textBox"></div>
+
+<script type="module">
+/* ---- show warning if file:// ---- */
+if (location.protocol === 'file:') {
+  document.getElementById('warn').style.display = 'block';
+  document.getElementById('status').textContent = 'Cannot load model from file://';
+  throw new Error('Please serve this page over http(s)');
+}
+
+import { pipeline } from 'https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2';
+
+const btn   = document.getElementById('btn');
+const stat  = document.getElementById('status');
+const box   = document.getElementById('textBox');
+
+let key = localStorage.getItem('gkey');
+if (!key) { key = prompt('Google Gemini key (once):'); localStorage.setItem('gkey', key); }
+
+/* ---- offline English model ---- */
+const localModel = await pipeline('text2text-generation','Xenova/grammar-correction-english');
+stat.textContent = 'Model ready – tap Start';
+btn.disabled = false;
+
+/* ---- cloud ---- */
+async function cloudPolish(raw){
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=${key}`,{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({
+      contents:[{parts:[{text:`Rewrite this sentence in perfect, natural English. Keep the original meaning and tone. Output only the polished sentence.\n\n${raw}`}]}],
+      generationConfig:{temperature:0.2}
+    })
+  });
+  const j = await res.json();
+  return j.candidates[0].content.parts[0].text.trim();
+}
+
+/* ---- TTS ---- */
+function speak(text){
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'en-US';
+  speechSynthesis.speak(u);
+}
+
+/* ---- wake-word recogniser ---- */
+let listening = false;
+const rec = new webkitSpeechRecognition();
+rec.lang = 'hi-IN';
+rec.interimResults = false;
+rec.maxAlternatives = 1;
+
+rec.onstart = () => stat.textContent = 'Listening… say something';
+rec.onend   = () => { if (listening) rec.start(); };
+rec.onresult = async e => {
+  const raw = e.results[0][0].transcript;
+  if (!raw.toLowerCase().includes('ok')) return;
+  const polished = /^[\x00-\x7F\s]+$/.test(raw)
+        ? localModel(raw.replace(/^ok\s*/i,'')).trim()
+        : await cloudPolish(raw.replace(/^ok\s*/i,''));
+  box.textContent = polished;
+  box.style.display = 'block';
+  speak(polished);
+};
+
+/* ---- start/stop ---- */
+btn.onclick = () => {
+  listening = !listening;
+  if (listening) { rec.start(); btn.textContent = 'Stop'; }
+  else { rec.stop(); btn.textContent = 'Start'; stat.textContent = 'Tap Start'; }
+};
+</script>
